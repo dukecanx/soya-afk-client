@@ -1,0 +1,6 @@
+node_modules/
+data.json
+auth-cache/
+dist/
+site/
+pages/

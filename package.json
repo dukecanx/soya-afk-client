@@ -1,0 +1,89 @@
+{
+  "name": "soya-afk-client",
+  "version": "1.0.6",
+  "description": "Soya Network resmi AFK Client",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never",
+    "dist:linux": "electron-builder --linux AppImage deb --publish never"
+  },
+  "keywords": [],
+  "author": {
+    "name": "Soya Network",
+    "email": "dukecanx@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "express": "^5.3.0",
+    "mineflayer": "^4.39.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "Soya AFK Client",
+  "build": {
+    "appId": "com.soyanetwork.afkclient",
+    "productName": "Soya AFK Client",
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "guard.js",
+      "public/**/*",
+      "package.json",
+      "botworker.js"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "public/logo.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Soya-AFK-Client-Setup.exe",
+      "shortcutName": "Soya AFK Client",
+      "createDesktopShortcut": "always",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "dukecanx",
+        "repo": "soya-afk-client",
+        "releaseType": "release"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "public/logo.png",
+      "category": "Game",
+      "synopsis": "Soya Network AFK Client",
+      "maintainer": "Soya Network <dukecanx@users.noreply.github.com>",
+      "executableName": "soya-afk-client"
+    },
+    "appImage": {
+      "artifactName": "Soya-AFK-Client.AppImage"
+    },
+    "deb": {
+      "artifactName": "Soya-AFK-Client.deb"
+    }
+  },
+  "homepage": "https://github.com/dukecanx/soya-afk-client",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dukecanx/soya-afk-client.git"
+  }
+}
