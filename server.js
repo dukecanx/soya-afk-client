@@ -10,7 +10,30 @@ const { fork } = require('child_process');
 
 const SERVER_HOST = process.env.SOYA_TEST_HOST || 'play.soyanetwork.com';
 const SERVER_PORT = Number(process.env.SOYA_TEST_PORT) || 25565;
-const MAX_ACCOUNTS = 5;
+const MAX_ACCOUNTS = 10;
+const PER_IP = 5;
+function parseProxy(str) {
+  const t = String(str || '').trim();
+  if (!t) return null;
+  const m = t.match(/^(?:(socks5|socks4|socks|http|https):\/\/)?(?:([^:@\s]+)(?::([^@\s]*))?@)?([A-Za-z0-9.\-]+|\[[0-9a-fA-F:]+\]):(\d{1,5})$/i);
+  if (!m) {
+    const c = t.split(':');
+    if (c.length === 4 && /^\d+$/.test(c[1])) return { type: 'socks5', user: c[2], pass: c[3], host: c[0], port: Number(c[1]) };
+    return undefined;
+  }
+  const port = Number(m[5]);
+  if (port < 1 || port > 65535) return undefined;
+  const type = (m[1] || 'socks5').toLowerCase().replace(/^socks$/, 'socks5').replace(/^https$/, 'http');
+  return { type, user: m[2] ? decodeURIComponent(m[2]) : '', pass: m[3] ? decodeURIComponent(m[3]) : '', host: m[4].replace(/^\[|\]$/g, ''), port };
+}
+const ipKey = (acc) => { const p = parseProxy(acc.proxy); return p ? p.host.toLowerCase() : 'direct'; };
+const proxyLabel = (acc) => { const p = parseProxy(acc.proxy); return p ? `${p.host}:${p.port}` : ''; };
+function ipCheck(acc, ignoreId) {
+  const k = ipKey(acc);
+  const n = data.accounts.filter(a => a.id !== ignoreId && ipKey(a) === k).length;
+  if (n < PER_IP) return null;
+  return k === 'direct' ? `Kendi IP'nden en fazla ${PER_IP} hesap girebilir. Bu hesap için Gelişmiş'ten bir proxy ekle.` : `Bu proxy'de zaten ${PER_IP} hesap var. Başka bir proxy kullan.`;
+}
 const DATA_DIR = process.env.SOYA_DATA_DIR || __dirname;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
@@ -116,10 +139,10 @@ function publicState() {
     system: system(),
     accounts: data.accounts.map(a => {
       const r = rt(a.id);
-      const { loginPassword, ...rest } = a;
+      const { loginPassword, proxy, ...rest } = a;
       const se = a.session || {};
       const onlineMs = (se.onlineMs || 0) + (r.onlineAt ? Date.now() - r.onlineAt : 0);
-      return { ...rest, hasLoginPassword: !!loginPassword, status: r.status, msaCode: r.msaCode, stats: r.stats, since: r.since, afk: { onlineMs, startedAt: se.startedAt || null, money: se.money ?? null, gain: se.money != null && se.moneyStart != null ? se.money - se.moneyStart : null } };
+      return { ...rest, hasLoginPassword: !!loginPassword, hasProxy: !!proxy, proxyLabel: proxyLabel(a), hasMap: !!(r.map || r.book), status: r.status, msaCode: r.msaCode, stats: r.stats, since: r.since, afk: { onlineMs, startedAt: se.startedAt || null, money: se.money ?? null, gain: se.money != null && se.moneyStart != null ? se.money - se.moneyStart : null } };
     })
   };
 }
@@ -174,6 +197,8 @@ function connect(id) {
       case 'status': setStatus(id, m.status); break;
       case 'msa': r.msaCode = m.code; setStatus(id, 'auth'); log(id, `Microsoft girişi gerekli: ${m.code.uri} adresine git ve ${m.code.code} kodunu gir.`, 'warn'); break;
       case 'stats': r.stats = { ...r.stats, ...m.stats }; pushStateThrottled(); break;
+      case 'map': r.map = m.map ? { data: m.map, at: Date.now() } : null; broadcast({ type: 'map', id, at: r.map ? r.map.at : 0 }); pushStateThrottled(); break;
+      case 'book': r.book = m.book || null; broadcast({ type: 'map', id, at: Date.now() }); pushStateThrottled(); break;
       case 'money': { const se = sess(id); if (se && typeof m.value === 'number' && isFinite(m.value)) { if (se.moneyStart == null) se.moneyStart = m.value; se.money = m.value; dirty = true; pushStateThrottled(); } break; }
       case 'end': ended = true; log(id, 'Bağlantı kesildi' + (m.reason ? ` (${m.reason})` : ''), 'warn'); break;
     }
@@ -182,6 +207,7 @@ function connect(id) {
     if (r.proc !== proc) return;
     r.proc = null;
     r.stats = {};
+    r.map = null; r.book = null;
     if (!ended) {
       const oom = /heap out of memory|Allocation failed/i.test(errTail);
       if (oom) r.memBoost = Math.min(4, (r.memBoost || 1) * 1.5);
@@ -191,7 +217,9 @@ function connect(id) {
     scheduleReconnect(id);
   });
     try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
-  proc.send({ type: 'start', acc, host: SERVER_HOST, port: SERVER_PORT, version: VERSIONS.includes(s.version) ? s.version : '1.21.4', viewDistance: profile().viewDistance, authDir: AUTH_DIR });
+  const px = parseProxy(acc.proxy);
+  if (px) log(id, `Proxy üzerinden bağlanılıyor: ${px.host}:${px.port}`);
+  proc.send({ type: 'start', acc, proxy: px || null, host: SERVER_HOST, port: SERVER_PORT, version: VERSIONS.includes(s.version) ? s.version : '1.21.4', viewDistance: profile().viewDistance, authDir: AUTH_DIR });
 }
 
 function scheduleReconnect(id) {
@@ -214,6 +242,12 @@ function disconnect(id, remember = true) {
   else setStatus(id, 'offline');
 }
 
+function restartOne(id) {
+  const r = rt(id);
+  log(id, 'Proxy değişti, yeniden bağlanılıyor...');
+  if (r.proc) { const p = r.proc; r.proc = null; r.stats = {}; try { p.send({ type: 'quit' }); } catch { p.kill(); } }
+  setTimeout(() => connect(id), 1500);
+}
 function restartRunning() {
   const running = data.accounts.filter(a => rt(a.id).proc);
   running.forEach((a, i) => setTimeout(() => {
@@ -289,10 +323,12 @@ function cleanAccount(body, existing = {}) {
     afkInterval: Number(body.afkInterval ?? existing.afkInterval ?? 30) || 30,
     autoReconnect: body.autoReconnect ?? existing.autoReconnect ?? true,
     reconnectDelay: Number(body.reconnectDelay ?? existing.reconnectDelay ?? 15) || 15,
+    proxy: existing.proxy || '',
     wasOnline: existing.wasOnline || false,
     session: existing.session || undefined
   };
   if (typeof body.loginPassword === 'string' && body.loginPassword !== '••••') acc.loginPassword = body.loginPassword;
+  if (typeof body.proxy === 'string' && body.proxy !== '••••') acc.proxy = body.proxy.trim();
   return acc;
 }
 
@@ -301,13 +337,20 @@ app.post('/api/accounts', (req, res) => {
   const acc = cleanAccount(req.body || {});
   if (!acc.username) return res.status(400).json({ error: 'Kullanıcı adı / e-posta gerekli.' });
   if (acc.auth === 'offline' && !/^[A-Za-z0-9_]{3,16}$/.test(acc.username)) return res.status(400).json({ error: 'Kullanıcı adı 3-16 karakter olmalı (harf, rakam, _).' });
+  if (acc.proxy && parseProxy(acc.proxy) === undefined) return res.status(400).json({ error: 'Proxy biçimi hatalı. Örnek: socks5://kullanici:sifre@1.2.3.4:1080' });
+  const ipErr = ipCheck(acc); if (ipErr) return res.status(400).json({ error: ipErr });
   data.accounts.push(acc);
   saveData(); pushState(); res.json({ ok: true, id: acc.id });
 });
 app.put('/api/accounts/:id', (req, res) => {
   const i = data.accounts.findIndex(a => a.id === req.params.id);
   if (i < 0) return res.status(404).json({ error: 'Hesap bulunamadı.' });
-  data.accounts[i] = cleanAccount(req.body || {}, data.accounts[i]);
+  const next = cleanAccount(req.body || {}, data.accounts[i]);
+  if (next.proxy && parseProxy(next.proxy) === undefined) return res.status(400).json({ error: 'Proxy biçimi hatalı. Örnek: socks5://kullanici:sifre@1.2.3.4:1080' });
+  const ipErr = ipCheck(next, next.id); if (ipErr) return res.status(400).json({ error: ipErr });
+  const proxyChanged = (next.proxy || '') !== (data.accounts[i].proxy || '');
+  data.accounts[i] = next;
+  if (proxyChanged && rt(next.id).proc) restartOne(next.id);
   saveData(); pushState(); res.json({ ok: true });
 });
 app.delete('/api/accounts/:id', (req, res) => {
@@ -328,6 +371,7 @@ app.post('/api/accounts/:id/chat', (req, res) => {
   if (msg) { r.proc.send({ type: 'chat', message: msg }); log(req.params.id, '> ' + msg, 'self'); }
   res.json({ ok: true });
 });
+app.get('/api/accounts/:id/map', (req, res) => { const r = rt(req.params.id); res.json({ map: r.map ? r.map.data : null, book: r.book || null }); });
 app.get('/api/accounts/:id/logs', (req, res) => res.json(rt(req.params.id).logs));
 
 const server = http.createServer(app);

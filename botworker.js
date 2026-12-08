@@ -6,6 +6,111 @@ const log = (text, kind = 'info') => send({ type: 'log', text: String(text), kin
 
 let bot = null, afkTimer = null, acc = null;
 
+const net = require('net');
+function httpTunnel(px, host, port) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(px.port, px.host);
+    let buf = Buffer.alloc(0), done = false;
+    const fail = (e) => { if (done) return; done = true; try { sock.destroy(); } catch {} reject(e); };
+    sock.setTimeout(20000, () => fail(new Error('proxy zaman aşımı')));
+    sock.once('error', fail);
+    sock.once('connect', () => {
+      const auth = px.user ? `Proxy-Authorization: Basic ${Buffer.from(`${px.user}:${px.pass}`).toString('base64')}\r\n` : '';
+      sock.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${auth}\r\n`);
+    });
+    const onData = (d) => {
+      buf = Buffer.concat([buf, d]);
+      const end = buf.indexOf('\r\n\r\n');
+      if (end < 0) { if (buf.length > 8192) fail(new Error('proxy yanıtı bozuk')); return; }
+      sock.removeListener('data', onData);
+      const head = buf.slice(0, end).toString();
+      if (!/^HTTP\/1\.[01] 200/.test(head)) return fail(new Error('proxy reddetti: ' + head.split('\r\n')[0]));
+      done = true;
+      sock.setTimeout(0);
+      sock.removeListener('error', fail);
+      const rest = buf.slice(end + 4);
+      if (rest.length) sock.unshift(rest);
+      resolve(sock);
+    };
+    sock.on('data', onData);
+  });
+}
+async function openTunnel(px, host, port) {
+  if (px.type === 'http') return httpTunnel(px, host, port);
+  const { SocksClient } = require('socks');
+  const r = await SocksClient.createConnection({
+    proxy: { host: px.host, port: px.port, type: px.type === 'socks4' ? 4 : 5, userId: px.user || undefined, password: px.pass || undefined },
+    command: 'connect', destination: { host, port }, timeout: 20000
+  });
+  return r.socket;
+}
+async function resolveSrv(host, port) {
+  if (port !== 25565 || net.isIP(host)) return { host, port };
+  try {
+    const recs = await require('dns').promises.resolveSrv(`_minecraft._tcp.${host}`);
+    if (recs && recs[0]) return { host: recs[0].name, port: recs[0].port };
+  } catch {}
+  return { host, port };
+}
+
+const MAPS = new Map();
+let lastMapId = null, sentMapKey = '', sentBookKey = '';
+function trackMaps(c) {
+  c.on('map', (p) => {
+    const id = p.itemDamage;
+    lastMapId = id;
+    if (!p.columns || !p.data) return;
+    let m = MAPS.get(id);
+    if (!m) { m = { buf: Buffer.alloc(16384), v: 0 }; MAPS.set(id, m); }
+    for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.columns; i++) {
+      const x = p.x + i, y = p.y + j;
+      if (x < 128 && y < 128) m.buf[y * 128 + x] = p.data[i + j * p.columns];
+    }
+    m.v++;
+    if (MAPS.size > 64) MAPS.delete(MAPS.keys().next().value);
+  });
+}
+function compOf(item, name) {
+  try {
+    const list = item.components || item.componentMap || [];
+    if (Array.isArray(list)) { const c = list.find(x => x && x.type === name); if (c) return c.data; }
+    else if (list.get) { const c = list.get(name); if (c) return c.data ?? c; }
+  } catch {}
+  return undefined;
+}
+function heldMapId(item) {
+  const c = compOf(item, 'map_id');
+  if (typeof c === 'number') return c;
+  try { if (item.nbt) { const n = require('prismarine-nbt').simplify(item.nbt); if (typeof n.map === 'number') return n.map; } } catch {}
+  return lastMapId;
+}
+function bookPages(item) {
+  const out = [];
+  const take = (x) => { try { out.push(typeof x === 'string' ? flatten(x) : flatten(x && (x.content ?? x.raw ?? x))); } catch {} };
+  const w = compOf(item, 'written_book_content') || compOf(item, 'writable_book_content');
+  if (w && Array.isArray(w.pages)) w.pages.forEach(take);
+  if (!out.length && item.nbt) { try { const n = require('prismarine-nbt').simplify(item.nbt); (n.pages || []).forEach(take); } catch {} }
+  let title = '';
+  try { title = (w && w.title && (w.title.raw || w.title)) || item.customName || item.displayName || item.name; if (typeof title !== 'string') title = flatten(title); } catch { title = item.name; }
+  return { title: String(title || 'Kitap').replace(/§./g, ''), pages: out.map(t => String(t).replace(/§./g, '')).slice(0, 50) };
+}
+function scanHeld() {
+  if (!bot || !bot.entity || !bot.inventory) return;
+  const items = [bot.heldItem, bot.inventory.slots[45]].filter(Boolean);
+  const mapItem = items.find(i => i.name === 'filled_map');
+  let mapKey = '', payload = null;
+  if (mapItem) {
+    const id = heldMapId(mapItem);
+    const m = MAPS.get(id) || (lastMapId != null ? MAPS.get(lastMapId) : null);
+    if (m) { mapKey = id + ':' + m.v; payload = m.buf.toString('base64'); }
+  }
+  if (mapKey !== sentMapKey) { sentMapKey = mapKey; send({ type: 'map', map: payload }); }
+  const book = items.find(i => i.name === 'written_book' || i.name === 'writable_book');
+  const b = book ? bookPages(book) : null;
+  const bk = b ? JSON.stringify(b) : '';
+  if (bk !== sentBookKey) { sentBookKey = bk; send({ type: 'book', book: b }); }
+}
+
 const KEY = /(para|bakiye|money|balance|coins?|kredi|cash|nakit|ekonomi|altın|gold)/i;
 const CUR = /[$₺€⛃]|\btl\b/i;
 function toNum(raw) {
@@ -145,6 +250,14 @@ async function start(cfg) {
     checkTimeoutInterval: 60 * 1000
   };
   if (cfg.version && cfg.version !== 'auto') opts.version = cfg.version;
+  if (cfg.proxy) {
+    const dest = await resolveSrv(cfg.host, cfg.port);
+    opts.connect = (client) => {
+      openTunnel(cfg.proxy, dest.host, dest.port)
+        .then(sock => { client.setSocket(sock); client.emit('connect'); })
+        .catch(e => { log('Proxy hatası: ' + (e && e.message ? e.message : e), 'error'); send({ type: 'end', reason: 'proxy bağlanamadı' }); setTimeout(() => process.exit(0), 500); });
+    };
+  }
   if (acc.auth === 'microsoft') {
     opts.profilesFolder = cfg.authDir;
     opts.onMsaCode = (code) => (clearTimeout(spawnWatch), send({ type: 'msa', code: { uri: code.verification_uri, code: code.user_code } }));
@@ -152,6 +265,7 @@ async function start(cfg) {
 
   bot = mineflayer.createBot(opts);
   trackScores(bot._client);
+  trackMaps(bot._client);
   let tickEnd = null;
   bot.on('physicsTick', () => {
     if (tickEnd === null) { try { tickEnd = !!bot.registry.version['>=']('1.21.2'); } catch { tickEnd = false; } }
@@ -199,6 +313,8 @@ setInterval(() => {
   if (m.heapUsed / stats.heapLimit > 0.85 && global.gc) global.gc();
 }, 3000);
 
+setInterval(() => { try { scanHeld(); } catch {} }, 1000);
+
 process.on('message', (m) => {
   if (!m) return;
   if (m.type === 'start') start(m).catch(fatal);
@@ -217,5 +333,14 @@ function fatal(e) {
   try { bot && bot.end(); } catch {}
   setTimeout(() => process.exit(1), 300);
 }
-process.on('uncaughtException', fatal);
+let softErrs = 0;
+setInterval(() => { softErrs = 0; }, 60000);
+process.on('uncaughtException', (e) => {
+  const st = String(e && e.stack || '');
+  if (bot && bot.entity && /prismarine-|mineflayer[\\/]lib[\\/]plugins|minecraft-protocol[\\/]src[\\/]client[\\/]chat/.test(st) && ++softErrs < 20) {
+    if (softErrs === 1) log('Sunucudan okunamayan bir paket geldi, yok sayıldı.', 'warn');
+    return;
+  }
+  fatal(e);
+});
 process.on('unhandledRejection', (e) => { try { console.error(e); } catch {} });

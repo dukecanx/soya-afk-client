@@ -181,6 +181,16 @@ main{flex:1;overflow:auto;padding:6px 26px 34px 8px}
 .mini2 div{flex:1;display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:12px;background:var(--s1);border:1px solid var(--line);font-size:12px;color:var(--dim);min-width:0}
 .mini2 svg{width:14px;height:14px;color:var(--gold)}
 .mini2 b{color:var(--text);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cap{margin:0 18px 14px;padding:14px;border-radius:16px;background:linear-gradient(135deg,rgba(255,196,60,.12),rgba(255,59,59,.06));border:1px solid rgba(255,196,60,.3);animation:pop .35s var(--ease)}
+.cap .ct{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:#ffc43c;letter-spacing:.02em}
+.cap .ct svg{width:16px;height:16px}
+.cap .cb{display:flex;gap:14px;align-items:flex-start;margin-top:10px}
+.cap canvas{width:192px;height:192px;flex:none;border-radius:10px;image-rendering:pixelated;background:#d6c49b;border:3px solid #6b4f2a;box-shadow:0 10px 24px -10px rgba(0,0,0,.8)}
+.cap .bk{flex:1;min-width:0;max-height:192px;overflow:auto;padding:12px 14px;border-radius:10px;background:#f3ead2;color:#2a2016;font:600 13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.cap .bk b{display:block;margin-bottom:6px;font-family:inherit;color:#7a3e14}
+.cap .bk i{display:block;margin:8px 0 4px;font-style:normal;font-size:10.5px;color:#9a8a6a}
+.cap p{margin:10px 0 0;font-size:12px;color:var(--muted)}
+.chip.px{color:#ffc43c;border-color:rgba(255,196,60,.25)}
 .msa{margin:0 18px 14px;padding:14px;border-radius:16px;background:linear-gradient(135deg,rgba(92,180,255,.14),rgba(92,180,255,.04));border:1px solid rgba(92,180,255,.35);font-size:13px;color:#cfe6ff}
 .msa a{color:var(--blue);font-weight:700}
 .msa code{display:inline-flex;align-items:center;gap:8px;margin-top:8px;padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.35);font:800 22px Jakarta,sans-serif;letter-spacing:4px;color:#fff;cursor:pointer;user-select:all}
@@ -415,7 +425,7 @@ dialog[open] .dlg{animation:dlg .35s var(--ease)}
       <img src="logo.png" alt="">
       <div>
         <h2><b>SOYA</b> AFK Client</h2>
-        <p>Soya Network oyuncuları için resmi AFK client. Minecraft'ı açmadan 5 hesaba kadar sunucuda AFK bekle; atılmamak için hareket eder, bağlantı koparsa kendiliğinden geri girer.</p>
+        <p>Soya Network oyuncuları için resmi AFK client. Minecraft'ı açmadan 10 hesaba kadar sunucuda AFK bekle (5'ten fazlası için proxy); atılmamak için hareket eder, bağlantı koparsa kendiliğinden geri girer.</p>
         <p>Pencereyi kapatınca program sağ alttaki simge tepsisinde çalışmaya devam eder. Tamamen kapatmak için tepsideki logoya sağ tıkla → Çıkış.</p>
         <div class="ipbtn" onclick="copyIp()">play.soyanetwork.com<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></div>
       </div>
@@ -446,6 +456,8 @@ dialog[open] .dlg{animation:dlg .35s var(--ease)}
         <label class="check"><span class="sw"><input type="checkbox" name="autoReconnect" checked><span></span></span>Düşerse geri bağlan</label>
         <label class="f">Bekleme (sn)<input name="reconnectDelay" type="number" min="5" value="15"></label>
       </div>
+      <label class="f">Proxy (isteğe bağlı)<input name="proxy" autocomplete="off" spellcheck="false" placeholder="socks5://kullanici:sifre@1.2.3.4:1080"></label>
+      <p class="hint" style="margin-top:-6px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span>Bir IP'den en fazla 5 hesap girer. 6. hesaptan itibaren her 5 hesap için ayrı bir proxy ekle. SOCKS5, SOCKS4 ve HTTP desteklenir; ip:port:kullanıcı:şifre de yazabilirsin.</span></p>
     </div></details>
     <div class="row" style="margin-top:4px">
       <button class="btn glass" type="button" id="cancelBtn">İptal</button>
@@ -522,10 +534,37 @@ function connectWs(){
     if (m.type === 'state') applyState(m.state);
     else if (m.type === 'log') { (logs[m.id] ||= []).push(m.entry); if (logs[m.id].length>300) logs[m.id].shift(); appendLog(m.id, m.entry); }
     else if (m.type === 'toast') toast(m.text, m.kind);
+    else if (m.type === 'map') loadCap(m.id);
   };
 }
 
-const cardKey = a => [a.id,a.username,a.auth,a.antiAfk,a.afkInterval,a.status,a.msaCode&&a.msaCode.code];
+const cardKey = a => [a.id,a.username,a.auth,a.antiAfk,a.afkInterval,a.status,a.msaCode&&a.msaCode.code,a.proxyLabel,a.hasMap];
+const MAPC = [[0,0,0],[127,178,56],[247,233,163],[199,199,199],[255,0,0],[160,160,255],[167,167,167],[0,124,0],[255,255,255],[164,168,184],[151,109,77],[112,112,112],[64,64,255],[143,119,72],[255,252,245],[216,127,51],[178,76,216],[102,153,216],[229,229,51],[127,204,25],[242,127,165],[76,76,76],[153,153,153],[76,127,153],[127,63,178],[51,76,178],[102,76,51],[102,127,51],[153,51,51],[25,25,25],[250,238,77],[92,219,213],[74,128,255],[0,217,58],[129,86,49],[112,2,0],[209,177,161],[159,82,36],[149,87,108],[112,108,138],[186,133,36],[103,117,53],[160,77,78],[57,41,35],[135,107,98],[87,92,92],[122,73,88],[76,62,92],[76,50,35],[76,82,42],[142,60,46],[37,22,16],[189,48,49],[148,63,97],[92,25,29],[22,126,134],[58,142,140],[86,44,62],[20,180,133],[100,100,100],[216,175,147],[127,167,150]];
+const SHADE = [180,220,255,135];
+const caps = {};
+function drawMap(cv, b64){
+  const raw = atob(b64), ctx = cv.getContext('2d'), img = ctx.createImageData(128,128);
+  for (let i = 0; i < 16384; i++){
+    const v = raw.charCodeAt(i), base = v >> 2, c = MAPC[base] || MAPC[0], k = SHADE[v & 3], o = i*4;
+    if (base === 0){ img.data[o]=214; img.data[o+1]=196; img.data[o+2]=155; img.data[o+3]=255; continue; }
+    img.data[o] = c[0]*k/255|0; img.data[o+1] = c[1]*k/255|0; img.data[o+2] = c[2]*k/255|0; img.data[o+3] = 255;
+  }
+  ctx.putImageData(img,0,0);
+}
+function capHtml(id){
+  const c = caps[id]; if (!c || (!c.map && !c.book)) return '';
+  const bk = c.book ? `<div class="bk"><b>${esc(c.book.title||'Kitap')}</b>${(c.book.pages||[]).map((p,i)=>`${i?`<i>Sayfa ${i+1}</i>`:''}${esc(p)}`).join('') || 'Boş sayfa'}</div>` : '';
+  return `<div class="ct"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>Elindeki ${c.map ? 'harita' : 'kitap'}</div><div class="cb">${c.map ? '<canvas width="128" height="128"></canvas>' : ''}${bk}</div><p>Doğrulama istiyorsa cevabı aşağıdaki sohbete yaz.</p>`;
+}
+function paintCap(id){
+  const el = document.querySelector(`.cap[data-id="${id}"]`); if (!el) return;
+  el.innerHTML = capHtml(id); el.style.display = el.innerHTML ? '' : 'none';
+  const cv = el.querySelector('canvas'); if (cv && caps[id].map) drawMap(cv, caps[id].map);
+}
+async function loadCap(id){
+  try { caps[id] = await (await fetch(`/api/accounts/${id}/map`)).json(); } catch { return; }
+  paintCap(id);
+}
 function applyState(s){
   const newIds = s.accounts.filter(a => !logs[a.id]).map(a => a.id);
   const shapeChanged = !window._rendered || JSON.stringify(state.accounts.map(cardKey)) !== JSON.stringify(s.accounts.map(cardKey));
@@ -578,7 +617,7 @@ function cardHtml(a, i){
     <div class="ch">
       <div class="av s-${a.status}"><img src="${head(skin)}" onerror="this.src='logo.png'"><i></i></div>
       <div class="who"><div class="n">${esc(a.username)}</div>
-        <div class="m"><span class="chip">${a.auth==='microsoft' ? I.ms+'Microsoft' : I.user+'Crack'}</span><span class="chip">${I.bolt}${afkText[a.antiAfk]||a.antiAfk}${a.antiAfk!=='none'?' · '+a.afkInterval+'sn':''}</span></div></div>
+        <div class="m"><span class="chip">${a.auth==='microsoft' ? I.ms+'Microsoft' : I.user+'Crack'}</span><span class="chip">${I.bolt}${afkText[a.antiAfk]||a.antiAfk}${a.antiAfk!=='none'?' · '+a.afkInterval+'sn':''}</span>${a.proxyLabel ? `<span class="chip px" title="Proxy: ${esc(a.proxyLabel)}">${I.wifi}Proxy</span>` : ''}</div></div>
       <span class="st s-${a.status}"><i></i>${statusText[a.status]||a.status}</span>
     </div>
     <div class="eco">
@@ -591,6 +630,7 @@ function cardHtml(a, i){
       <div class="bar2 fd"><div class="t">Açlık<b data-f="food">-</b></div><div class="tr"><i data-b="food"></i></div></div>
     </div>
     <div class="mini2"><div>${I.pin}<b data-f="pos">-</b></div><div>${I.wifi}<b data-f="ping">-</b></div></div>
+    <div class="cap" data-id="${a.id}" style="display:none"></div>
     ${a.msaCode ? `<div class="msa">Microsoft girişi için <a href="${esc(a.msaCode.uri)}" target="_blank">${esc(a.msaCode.uri)}</a> adresini aç ve bu kodu gir:<br><code title="Kopyalamak için tıkla" onclick="navigator.clipboard.writeText('${esc(a.msaCode.code)}');toast('Kod kopyalandı','ok')">${esc(a.msaCode.code)}</code></div>` : ''}
     <div class="con">
       <div class="con-h"><i></i><i></i><i></i><span>Sohbet</span></div>
@@ -616,7 +656,7 @@ function renderCards(){
   }
   grid.innerHTML = state.accounts.map(cardHtml).join('') +
     (state.accounts.length < state.max ? `<button class="add" onclick="openAdd()"><span class="plus">${I.plus}</span>Hesap Ekle<small>${state.max - state.accounts.length} yer kaldı</small></button>` : '');
-  state.accounts.forEach(a => renderLogs(a.id, scrollPos[a.id]));
+  state.accounts.forEach(a => { renderLogs(a.id, scrollPos[a.id]); if (a.hasMap) { if (caps[a.id]) paintCap(a.id); loadCap(a.id); } else delete caps[a.id]; });
   grid.querySelectorAll('.chat input').forEach(i => { const t = typed[i.dataset.id]; if (t){ i.value = t[0]; if (t[1]) i.focus(); } });
   updateLive();
 }
@@ -696,7 +736,7 @@ function openEdit(id){
   const a = state.accounts.find(x=>x.id===id); if (!a) return;
   editingId = id; $('#accTitle').textContent='Hesabı Düzenle';
   const f = $('#accForm'); f.reset();
-  f.username.value=a.username; f.loginPassword.value=a.hasLoginPassword?'••••':''; f.joinCommands.value=a.joinCommands||'';
+  f.username.value=a.username; f.loginPassword.value=a.hasLoginPassword?'••••':''; f.joinCommands.value=a.joinCommands||''; f.proxy.value=a.hasProxy?'••••':'';
   f.antiAfk.value=a.antiAfk; f.afkInterval.value=a.afkInterval; f.autoReconnect.checked=!!a.autoReconnect; f.reconnectDelay.value=a.reconnectDelay;
   setAuth(a.auth);
   $('#accDialog').showModal();
@@ -707,7 +747,7 @@ $('#accForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target;
   const body = { username:f.username.value, auth:authMode, loginPassword:f.loginPassword.value, joinCommands:f.joinCommands.value,
-    antiAfk:f.antiAfk.value, afkInterval:f.afkInterval.value, autoReconnect:f.autoReconnect.checked, reconnectDelay:f.reconnectDelay.value };
+    antiAfk:f.antiAfk.value, afkInterval:f.afkInterval.value, autoReconnect:f.autoReconnect.checked, reconnectDelay:f.reconnectDelay.value, proxy:f.proxy.value };
   try { if (editingId) await api('PUT', `/api/accounts/${editingId}`, body); else await api('POST', '/api/accounts', body); $('#accDialog').close(); toast(editingId ? 'Hesap güncellendi' : 'Hesap eklendi', 'ok'); } catch {}
 };
 
